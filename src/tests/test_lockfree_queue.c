@@ -27,7 +27,7 @@
 #include "fastcommon/fc_queue.h"
 #include "fastcommon/lockfree_queue.h"
 
-//#define USE_ALLOCATOR   1
+#define USE_ALLOCATOR   1
 
 #define PRODUCER_THREAD_COUNT 4
 #define CONSUMER_THREAD_COUNT 2
