@@ -43,6 +43,8 @@ struct common_blocked_queue
 	struct common_blocked_node *tail;
     struct fast_mblock_man mblock;
     pthread_lock_cond_pair_t lc_pair;
+    uint64_t waiting_counter;  //total waiting count, since V1.0.90
+    uint64_t notify_counter;   //total notify count, since V1.0.90
 };
 
 #ifdef __cplusplus
@@ -115,18 +117,20 @@ static inline void common_blocked_queue_free_node(
 }
 
 void common_blocked_queue_push_chain_ex(struct common_blocked_queue *queue,
-        struct common_blocked_chain *chain, bool *notify);
+        struct common_blocked_chain *chain, int *notify_count);
 
 static inline void common_blocked_queue_push_chain(
         struct common_blocked_queue *queue,
         struct common_blocked_chain *chain)
 {
-    bool notify;
+    int notify_count;
+    int i;
 
-    common_blocked_queue_push_chain_ex(queue, chain, &notify);
-    if (notify)
-    {
-        pthread_cond_signal(&(queue->lc_pair.cond));
+    common_blocked_queue_push_chain_ex(queue, chain, &notify_count);
+    if (notify_count > 0) {
+        for (i=0; i<notify_count; i++) {
+            pthread_cond_signal(&(queue->lc_pair.cond));
+        }
     }
 }
 

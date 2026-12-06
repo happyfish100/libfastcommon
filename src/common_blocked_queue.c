@@ -44,6 +44,8 @@ int common_blocked_queue_init_ex(struct common_blocked_queue *queue,
 
 	queue->head = NULL;
 	queue->tail = NULL;
+    queue->waiting_counter = 0;
+    queue->notify_counter = 0;
 
 	return 0;
 }
@@ -66,6 +68,7 @@ int common_blocked_queue_push_ex(struct common_blocked_queue *queue,
 			"call pthread_mutex_lock fail, " \
 			"errno: %d, error info: %s", \
 			__LINE__, result, STRERROR(result));
+        *notify = false;
 		return result;
 	}
 
@@ -73,8 +76,9 @@ int common_blocked_queue_push_ex(struct common_blocked_queue *queue,
             &queue->mblock);
     if (node == NULL)
     {
+        *notify = false;
         pthread_mutex_unlock(&(queue->lc_pair.lock));
-		return ENOMEM;
+        return ENOMEM;
     }
 
 	node->data = data;
@@ -82,14 +86,19 @@ int common_blocked_queue_push_ex(struct common_blocked_queue *queue,
 	if (queue->tail == NULL)
 	{
 		queue->head = node;
-        *notify = true;
 	}
 	else
 	{
 		queue->tail->next = node;
-        *notify = false;
 	}
 	queue->tail = node;
+
+    if (queue->notify_counter < queue->waiting_counter) {
+        queue->notify_counter++;
+        *notify = true;
+    } else {
+        *notify = false;
+    }
 
 	if ((result=pthread_mutex_unlock(&(queue->lc_pair.lock))) != 0)
 	{
@@ -102,11 +111,38 @@ int common_blocked_queue_push_ex(struct common_blocked_queue *queue,
 	return 0;
 }
 
+static inline void calculate_notify_count(struct common_blocked_queue *queue,
+        struct common_blocked_chain *chain, int *notify_count)
+{
+    int waiting_count;
+    struct common_blocked_node *node;
+
+    if (queue->waiting_counter <= queue->notify_counter) {
+        *notify_count = 0;
+    } else {
+        waiting_count = queue->waiting_counter - queue->notify_counter;
+        if (waiting_count == 1) {
+            *notify_count = 1;
+            queue->notify_counter++;
+        } else {
+            *notify_count = 0;
+            node = chain->head;
+            do {
+                ++(*notify_count);
+                node = node->next;
+            } while (node != NULL && *notify_count < waiting_count);
+
+            queue->notify_counter += *notify_count;
+        }
+    }
+}
+
 void common_blocked_queue_push_chain_ex(struct common_blocked_queue *queue,
-        struct common_blocked_chain *chain, bool *notify)
+        struct common_blocked_chain *chain, int *notify_count)
 {
     if (chain->head == NULL)
     {
+        *notify_count = 0;
         return;
     }
 
@@ -114,14 +150,14 @@ void common_blocked_queue_push_chain_ex(struct common_blocked_queue *queue,
     if (queue->head == NULL)
     {
         queue->head = chain->head;
-        *notify = true;
     }
     else
     {
         queue->tail->next = chain->head;
-        *notify = false;
     }
     queue->tail = chain->tail;
+
+    calculate_notify_count(queue, chain, notify_count);
     pthread_mutex_unlock(&(queue->lc_pair.lock));
 }
 
@@ -129,25 +165,50 @@ void common_blocked_queue_return_nodes(struct common_blocked_queue *queue,
         struct common_blocked_node *node)
 {
     struct common_blocked_node *last;
+    int count;
+    int waiting_count;
+    int notify_count;
+    int i;
 
-    if (node == NULL)
-    {
+    if (node == NULL) {
         return;
     }
 
+    count = 1;
     last = node;
     while (last->next != NULL) {
+        ++count;
         last = last->next;
     }
 
-    pthread_mutex_lock(&(queue->lc_pair.lock));
+    PTHREAD_MUTEX_LOCK(&(queue->lc_pair.lock));
     last->next = queue->head;
     queue->head = node;
-    if (queue->tail == NULL)
-    {
+    if (queue->tail == NULL) {
         queue->tail = last;
     }
-    pthread_mutex_unlock(&(queue->lc_pair.lock));
+
+    waiting_count = queue->waiting_counter - queue->notify_counter;
+    if (waiting_count > 0) {
+        notify_count = FC_MIN(waiting_count, count);
+        queue->notify_counter += notify_count;
+    } else {
+        notify_count = 0;
+    }
+    PTHREAD_MUTEX_UNLOCK(&(queue->lc_pair.lock));
+
+    if (notify_count > 0) {
+        for (i=0; i<notify_count; i++) {
+            pthread_cond_signal(&(queue->lc_pair.cond));
+        }
+    }
+}
+
+static inline void common_blocked_queue_cond_wait(
+        struct common_blocked_queue *queue)
+{
+    queue->waiting_counter++;
+    pthread_cond_wait(&queue->lc_pair.cond, &queue->lc_pair.lock);
 }
 
 void *common_blocked_queue_pop_ex(struct common_blocked_queue *queue,
@@ -176,7 +237,7 @@ void *common_blocked_queue_pop_ex(struct common_blocked_queue *queue,
                 break;
             }
 
-            pthread_cond_wait(&(queue->lc_pair.cond), &(queue->lc_pair.lock));
+            common_blocked_queue_cond_wait(queue);
             node = queue->head;
         }
 
@@ -213,6 +274,7 @@ void *common_blocked_queue_timedpop(struct common_blocked_queue *queue,
 {
     struct common_blocked_node *node;
     void *data;
+    uint64_t old_notify_counter;
     int result;
 
     if ((result=pthread_mutex_lock(&(queue->lc_pair.lock))) != 0)
@@ -228,7 +290,15 @@ void *common_blocked_queue_timedpop(struct common_blocked_queue *queue,
         node = queue->head;
         if (node == NULL)
         {
-            fc_cond_timedwait(&queue->lc_pair, timeout, time_unit);
+            queue->waiting_counter++;
+            old_notify_counter = queue->notify_counter;
+            if (fc_cond_timedwait(&queue->lc_pair, timeout, time_unit) == ETIMEDOUT)
+            {
+                if (queue->notify_counter == old_notify_counter)
+                {
+                    queue->notify_counter++;  //do NOT (skip) notify when timeout
+                }
+            }
             node = queue->head;
         }
 
@@ -279,7 +349,7 @@ struct common_blocked_node *common_blocked_queue_pop_all_nodes_ex(
     {
         if (blocked)
         {
-            pthread_cond_wait(&(queue->lc_pair.cond), &(queue->lc_pair.lock));
+            common_blocked_queue_cond_wait(queue);
         }
     }
 

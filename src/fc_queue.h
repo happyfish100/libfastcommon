@@ -29,10 +29,12 @@ struct fc_queue_info
 
 struct fc_queue
 {
-	void *head;
-	void *tail;
+    void *head;
+    void *tail;
     pthread_lock_cond_pair_t lcp;
     int next_ptr_offset;
+    uint64_t waiting_counter; //total waiting count, since V1.0.90
+    uint64_t notify_counter;  //total notify count, since V1.0.90
 };
 
 
@@ -101,45 +103,51 @@ static inline void fc_queue_push_silence(struct fc_queue *queue, void *data)
 }
 
 void fc_queue_push_queue_to_head_ex(struct fc_queue *queue,
-        struct fc_queue_info *qinfo, bool *notify);
+        struct fc_queue_info *qinfo, int *notify_count);
 
 static inline void fc_queue_push_queue_to_head(struct fc_queue *queue,
         struct fc_queue_info *qinfo)
 {
-    bool notify;
+    int notify_count;
+    int i;
 
-    fc_queue_push_queue_to_head_ex(queue, qinfo, &notify);
-    if (notify) {
-        pthread_cond_signal(&(queue->lcp.cond));
+    fc_queue_push_queue_to_head_ex(queue, qinfo, &notify_count);
+    if (notify_count > 0) {
+        for (i=0; i<notify_count; i++) {
+            pthread_cond_signal(&(queue->lcp.cond));
+        }
     }
 }
 
 static inline void fc_queue_push_queue_to_head_silence(
         struct fc_queue *queue, struct fc_queue_info *qinfo)
 {
-    bool notify;
-    fc_queue_push_queue_to_head_ex(queue, qinfo, &notify);
+    int notify_count;
+    fc_queue_push_queue_to_head_ex(queue, qinfo, &notify_count);
 }
 
 void fc_queue_push_queue_to_tail_ex(struct fc_queue *queue,
-        struct fc_queue_info *qinfo, bool *notify);
+        struct fc_queue_info *qinfo, int *notify_count);
 
 static inline void fc_queue_push_queue_to_tail(struct fc_queue *queue,
         struct fc_queue_info *qinfo)
 {
-    bool notify;
+    int notify_count;
+    int i;
 
-    fc_queue_push_queue_to_tail_ex(queue, qinfo, &notify);
-    if (notify) {
-        pthread_cond_signal(&(queue->lcp.cond));
+    fc_queue_push_queue_to_tail_ex(queue, qinfo, &notify_count);
+    if (notify_count > 0) {
+        for (i=0; i<notify_count; i++) {
+            pthread_cond_signal(&(queue->lcp.cond));
+        }
     }
 }
 
 static inline void fc_queue_push_queue_to_tail_silence(
         struct fc_queue *queue, struct fc_queue_info *qinfo)
 {
-    bool notify;
-    fc_queue_push_queue_to_tail_ex(queue, qinfo, &notify);
+    int notify_count;
+    fc_queue_push_queue_to_tail_ex(queue, qinfo, &notify_count);
 }
 
 void *fc_queue_pop_ex(struct fc_queue *queue, const bool blocked);

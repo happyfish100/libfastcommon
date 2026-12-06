@@ -30,6 +30,8 @@ int fc_queue_init(struct fc_queue *queue, const int next_ptr_offset)
 	queue->head = NULL;
 	queue->tail = NULL;
     queue->next_ptr_offset = next_ptr_offset;
+    queue->waiting_counter = 0;
+    queue->notify_counter = 0;
 	return 0;
 }
 
@@ -44,12 +46,18 @@ void fc_queue_push_ex(struct fc_queue *queue, void *data, bool *notify)
 	FC_QUEUE_NEXT_PTR(queue, data) = NULL;
 	if (queue->tail == NULL) {
 		queue->head = data;
-        *notify = true;
 	} else {
 		FC_QUEUE_NEXT_PTR(queue, queue->tail) = data;
-        *notify = false;
 	}
 	queue->tail = data;
+
+    if (queue->notify_counter < queue->waiting_counter) {
+        queue->notify_counter++;
+        *notify = true;
+    } else {
+        *notify = false;
+    }
+
     PTHREAD_MUTEX_UNLOCK(&queue->lcp.lock);
 }
 
@@ -85,16 +93,27 @@ int fc_queue_push_with_check_ex(struct fc_queue *queue,
         FC_QUEUE_NEXT_PTR(queue, data) = NULL;
         if (queue->tail == NULL) {
             queue->head = data;
-            *notify = true;
         } else {
             FC_QUEUE_NEXT_PTR(queue, queue->tail) = data;
-            *notify = false;
         }
         queue->tail = data;
+
+        if (queue->notify_counter < queue->waiting_counter) {
+            queue->notify_counter++;
+            *notify = true;
+        } else {
+            *notify = false;
+        }
     }
     PTHREAD_MUTEX_UNLOCK(&queue->lcp.lock);
 
     return result;
+}
+
+static inline void queue_cond_wait(struct fc_queue *queue)
+{
+    queue->waiting_counter++;
+    pthread_cond_wait(&queue->lcp.cond, &queue->lcp.lock);
 }
 
 void *fc_queue_pop_ex(struct fc_queue *queue, const bool blocked)
@@ -109,7 +128,7 @@ void *fc_queue_pop_ex(struct fc_queue *queue, const bool blocked)
                 break;
             }
 
-            pthread_cond_wait(&queue->lcp.cond, &queue->lcp.lock);
+            queue_cond_wait(queue);
             data = queue->head;
         }
 
@@ -137,7 +156,7 @@ void *fc_queue_pop_all_ex(struct fc_queue *queue, const bool blocked)
                 break;
             }
 
-            pthread_cond_wait(&queue->lcp.cond, &queue->lcp.lock);
+            queue_cond_wait(queue);
             data = queue->head;
         }
 
@@ -150,11 +169,38 @@ void *fc_queue_pop_all_ex(struct fc_queue *queue, const bool blocked)
 	return data;
 }
 
+
+static inline void calculate_notify_count(struct fc_queue *queue,
+        struct fc_queue_info *qinfo, int *notify_count)
+{
+    int waiting_count;
+    void *node;
+
+    if (queue->waiting_counter <= queue->notify_counter) {
+        *notify_count = 0;
+    } else {
+        waiting_count = queue->waiting_counter - queue->notify_counter;
+        if (waiting_count == 1) {
+            *notify_count = 1;
+            queue->notify_counter++;
+        } else {
+            *notify_count = 0;
+            node = qinfo->head;
+            do {
+                ++(*notify_count);
+                node = FC_QUEUE_NEXT_PTR(queue, node);
+            } while (node != NULL && *notify_count < waiting_count);
+
+            queue->notify_counter += *notify_count;
+        }
+    }
+}
+
 void fc_queue_push_queue_to_head_ex(struct fc_queue *queue,
-        struct fc_queue_info *qinfo, bool *notify)
+        struct fc_queue_info *qinfo, int *notify_count)
 {
     if (qinfo->head == NULL) {
-        *notify = false;
+        *notify_count = 0;
         return;
     }
 
@@ -163,30 +209,27 @@ void fc_queue_push_queue_to_head_ex(struct fc_queue *queue,
     queue->head = qinfo->head;
     if (queue->tail == NULL) {
         queue->tail = qinfo->tail;
-        *notify = true;
-    } else {
-        *notify = false;
     }
+    calculate_notify_count(queue, qinfo, notify_count);
     PTHREAD_MUTEX_UNLOCK(&queue->lcp.lock);
 }
 
 void fc_queue_push_queue_to_tail_ex(struct fc_queue *queue,
-        struct fc_queue_info *qinfo, bool *notify)
+        struct fc_queue_info *qinfo, int *notify_count)
 {
     if (qinfo->head == NULL) {
-        *notify = false;
+        *notify_count = 0;
         return;
     }
 
     PTHREAD_MUTEX_LOCK(&queue->lcp.lock);
     if (queue->head == NULL) {
         queue->head = qinfo->head;
-        *notify = true;
     } else {
         FC_QUEUE_NEXT_PTR(queue, queue->tail) = qinfo->head;
-        *notify = false;
     }
     queue->tail = qinfo->tail;
+    calculate_notify_count(queue, qinfo, notify_count);
     PTHREAD_MUTEX_UNLOCK(&queue->lcp.lock);
 }
 
@@ -196,7 +239,7 @@ void fc_queue_pop_to_queue_ex(struct fc_queue *queue,
     PTHREAD_MUTEX_LOCK(&queue->lcp.lock);
     if (queue->head == NULL) {
         if (blocked) {
-            pthread_cond_wait(&queue->lcp.cond, &queue->lcp.lock);
+            queue_cond_wait(queue);
         }
     }
 
@@ -210,6 +253,24 @@ void fc_queue_pop_to_queue_ex(struct fc_queue *queue,
     PTHREAD_MUTEX_UNLOCK(&queue->lcp.lock);
 }
 
+static inline int queue_cond_timedwait(struct fc_queue *queue,
+        const int timeout, const int time_unit)
+{
+    uint64_t old_notify_counter;
+    int result;
+
+    queue->waiting_counter++;
+    old_notify_counter = queue->notify_counter;
+    result = fc_cond_timedwait(&queue->lcp, timeout, time_unit);
+    if (result == ETIMEDOUT) {
+        if (queue->notify_counter == old_notify_counter) {
+            queue->notify_counter++;  //do NOT (skip) notify when timeout
+        }
+    }
+
+    return result;
+}
+
 void *fc_queue_timedpop(struct fc_queue *queue,
         const int timeout, const int time_unit)
 {
@@ -218,7 +279,7 @@ void *fc_queue_timedpop(struct fc_queue *queue,
     PTHREAD_MUTEX_LOCK(&queue->lcp.lock);
     data = queue->head;
     if (data == NULL) {
-        fc_cond_timedwait(&queue->lcp, timeout, time_unit);
+        queue_cond_timedwait(queue, timeout, time_unit);
         data = queue->head;
     }
 
@@ -241,7 +302,7 @@ void *fc_queue_timedpeek(struct fc_queue *queue,
     PTHREAD_MUTEX_LOCK(&queue->lcp.lock);
     data = queue->head;
     if (data == NULL) {
-        fc_cond_timedwait(&queue->lcp, timeout, time_unit);
+        queue_cond_timedwait(queue, timeout, time_unit);
         data = queue->head;
     }
     PTHREAD_MUTEX_UNLOCK(&queue->lcp.lock);

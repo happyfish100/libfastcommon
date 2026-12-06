@@ -1,4 +1,8 @@
 
+Version 1.90  2026-12-06
+ * fc_queue.[hc] and common_blocked_queue.[hc]: support multi consumer
+   threads gracefully
+
 Version 1.89  2026-11-10
  * process_ctrl.[hc] add function process_reload
  * shared_func.[hc] add function reload_log_level
