@@ -511,9 +511,8 @@ int fast_mblock_init_ex2(struct fast_mblock_man *mblock, const char *name,
 
 	if (element_size <= 0)
 	{
-		logError("file: "__FILE__", line: %d, " \
-			"invalid block size: %d", \
-			__LINE__, element_size);
+		logError("file: "__FILE__", line: %d, "
+			"invalid block size: %d", __LINE__, element_size);
 		return EINVAL;
 	}
 
@@ -537,8 +536,8 @@ int fast_mblock_init_ex2(struct fast_mblock_man *mblock, const char *name,
 
 	if (need_lock && (result=init_pthread_lock_cond_pair(&(mblock->lcp))) != 0)
 	{
-		logError("file: "__FILE__", line: %d, " \
-			"init_pthread_lock fail, errno: %d, error info: %s", \
+		logError("file: "__FILE__", line: %d, "
+			"init_pthread_lock fail, errno: %d, error info: %s",
 			__LINE__, result, STRERROR(result));
 		return result;
 	}
@@ -559,6 +558,8 @@ int fast_mblock_init_ex2(struct fast_mblock_man *mblock, const char *name,
     mblock->info.trunk_used_count = 0;
     mblock->info.delay_free_elements = 0;
     mblock->freelist.head = NULL;
+    mblock->freelist.waiting_counter = 0;
+    mblock->freelist.notify_counter = 0;
     mblock->delay_free_chain.head = NULL;
     mblock->delay_free_chain.tail = NULL;
     mblock->info.element_total_count = 0;
@@ -768,6 +769,7 @@ static inline struct fast_mblock_node *alloc_node(
             break;
         }
 
+        mblock->freelist.waiting_counter++;
         pthread_cond_wait(&mblock->lcp.cond, &mblock->lcp.lock);
         if (!*(mblock->alloc_elements.pcontinue_flag))
         {
@@ -817,7 +819,6 @@ int fast_mblock_free(struct fast_mblock_man *mblock,
 		     struct fast_mblock_node *pNode)
 {
 	int result;
-    bool notify;
 
 	if (mblock->need_lock && (result=pthread_mutex_lock(
                     &mblock->lcp.lock)) != 0)
@@ -829,13 +830,14 @@ int fast_mblock_free(struct fast_mblock_man *mblock,
 		return result;
 	}
 
-    notify = (mblock->freelist.head == NULL);
 	pNode->next = mblock->freelist.head;
 	mblock->freelist.head = pNode;
     fast_mblock_ref_counter_dec(mblock, pNode);
 
-    if (mblock->alloc_elements.need_wait && notify)
+    if (mblock->alloc_elements.need_wait && mblock->freelist.
+            notify_counter < mblock->freelist.waiting_counter)
     {
+        mblock->freelist.notify_counter++;
         pthread_cond_signal(&mblock->lcp.cond);
     }
 
@@ -854,25 +856,35 @@ int fast_mblock_free(struct fast_mblock_man *mblock,
 static inline void batch_free(struct fast_mblock_man *mblock,
         struct fast_mblock_chain *chain)
 {
-    bool notify;
-    int count;
     struct fast_mblock_node *pNode;
+    int node_count;
 
-    count = 0;
+    node_count = 0;
     pNode = chain->head;
     while (pNode != NULL)
     {
-        ++count;
+        ++node_count;
         fast_mblock_ref_counter_dec(mblock, pNode);
         pNode = pNode->next;
     }
 
-    notify = (mblock->freelist.head == NULL);
     chain->tail->next = mblock->freelist.head;
     mblock->freelist.head = chain->head;
-    if (mblock->alloc_elements.need_wait && notify)
+    if (mblock->alloc_elements.need_wait && mblock->freelist.
+            notify_counter < mblock->freelist.waiting_counter)
     {
-        pthread_cond_broadcast(&mblock->lcp.cond);
+        int waiting_count;
+        int notify_count;
+        int i;
+
+        waiting_count = mblock->freelist.waiting_counter -
+            mblock->freelist.notify_counter;
+        notify_count = FC_MIN(waiting_count, node_count);
+        mblock->freelist.notify_counter += notify_count;
+        for (i=0; i<notify_count; i++)
+        {
+            pthread_cond_signal(&mblock->lcp.cond);
+        }
     }
 }
 

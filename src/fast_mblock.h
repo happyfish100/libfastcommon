@@ -130,6 +130,8 @@ struct fast_mblock_man
 
     struct {
         struct fast_mblock_node *head;
+        uint64_t waiting_counter; //total waiting count, since V1.0.90
+        uint64_t notify_counter;  //total notify count, since V1.0.90
     } freelist;    //free node chain
 
     struct fast_mblock_trunks trunks;
