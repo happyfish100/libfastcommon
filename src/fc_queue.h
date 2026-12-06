@@ -73,15 +73,7 @@ void fc_queue_push_ex(struct fc_queue *queue, void *data, bool *notify);
 int fc_queue_push_with_check_ex(struct fc_queue *queue,
         void *data, bool *notify);
 
-static inline void fc_queue_push(struct fc_queue *queue, void *data)
-{
-    bool notify;
-
-    fc_queue_push_ex(queue, data, &notify);
-    if (notify) {
-        pthread_cond_signal(&(queue->lcp.cond));
-    }
-}
+void fc_queue_push(struct fc_queue *queue, void *data);
 
 static inline int fc_queue_push_with_check(struct fc_queue *queue, void *data)
 {

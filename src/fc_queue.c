@@ -43,6 +43,23 @@ void fc_queue_destroy(struct fc_queue *queue)
 void fc_queue_push_ex(struct fc_queue *queue, void *data, bool *notify)
 {
     PTHREAD_MUTEX_LOCK(&queue->lcp.lock);
+    FC_QUEUE_NEXT_PTR(queue, data) = NULL;
+    if (queue->tail == NULL) {
+        queue->head = data;
+        *notify = true;
+    } else {
+        FC_QUEUE_NEXT_PTR(queue, queue->tail) = data;
+        *notify = false;
+    }
+    queue->tail = data;
+    PTHREAD_MUTEX_UNLOCK(&queue->lcp.lock);
+}
+
+void fc_queue_push(struct fc_queue *queue, void *data)
+{
+    bool notify;
+
+    PTHREAD_MUTEX_LOCK(&queue->lcp.lock);
 	FC_QUEUE_NEXT_PTR(queue, data) = NULL;
 	if (queue->tail == NULL) {
 		queue->head = data;
@@ -53,11 +70,15 @@ void fc_queue_push_ex(struct fc_queue *queue, void *data, bool *notify)
 
     if (queue->notify_counter < queue->waiting_counter) {
         queue->notify_counter++;
-        *notify = true;
+        notify = true;
     } else {
-        *notify = false;
+        notify = false;
     }
     PTHREAD_MUTEX_UNLOCK(&queue->lcp.lock);
+
+    if (notify) {
+        pthread_cond_signal(&(queue->lcp.cond));
+    }
 }
 
 static inline bool fc_queue_exists(struct fc_queue *queue, void *data)
