@@ -66,6 +66,7 @@ src/tests/test_memcpy
 src/tests/mblock_benchmark
 src/tests/cpool_benchmark
 src/tests/test_fast_buffer
+src/tests/test_lockfree_queue
 
 # other
 *.swp

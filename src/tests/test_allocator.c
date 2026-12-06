@@ -49,6 +49,7 @@ int main(int argc, char *argv[])
 	int i;
 	int k;
 	int64_t start_time;
+    int64_t time_used;
 
 	printf("use allocator: %d\n", USE_ALLOCATOR);
 	start_time = get_current_time_ms();
@@ -70,7 +71,7 @@ int main(int argc, char *argv[])
 			ptrs[i] = MALLOC(bytes);
 		}
 
-		printf("after alloc, bytes: %"PRId64"\n", acontext.alloc_bytes);
+		//printf("after alloc, bytes: %"PRId64"\n", acontext.alloc_bytes);
 		//fast_mblock_manager_stat_print(true);
 
 		for (i=0; i<INNER_LOOP_COUNT; i++) {
@@ -78,9 +79,12 @@ int main(int argc, char *argv[])
 		}
 	}
 
+    time_used = get_current_time_ms() - start_time;
+
 	fast_mblock_manager_stat_print(true);
 	printf("after free, bytes: %"PRId64"\n", acontext.alloc_bytes);
-	printf("time used: %"PRId64" ms\n", get_current_time_ms() - start_time);
+	printf("time used: %"PRId64" ms, qps: %"PRId64"\n", time_used, OUTER_LOOP_COUNT *
+            INNER_LOOP_COUNT * 1000LL / time_used);
 
 	fast_allocator_destroy(&acontext);
 	return 0;

@@ -30,7 +30,7 @@ typedef struct my_record {
     struct my_record *next;  //for queue
 } MyRecord;
 
-const int LOOP_COUNT = 20 * 1000 * 1000;
+const int LOOP_COUNT = 50 * 1000 * 1000;
 static volatile bool g_continue_flag = true;
 static struct fast_mblock_man record_allocator;
 static struct fc_queue queue;
@@ -157,8 +157,10 @@ int main(int argc, char *argv[])
     log_init();
     g_log_context.log_level = LOG_DEBUG;
 
-    test_remove();
-    return 0;
+    if (0) {
+        test_remove();
+        return 0;
+    }
 
     memset(&act, 0, sizeof(act));
     sigemptyset(&act.sa_mask);
