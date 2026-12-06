@@ -57,7 +57,6 @@ void fc_queue_push_ex(struct fc_queue *queue, void *data, bool *notify)
     } else {
         *notify = false;
     }
-
     PTHREAD_MUTEX_UNLOCK(&queue->lcp.lock);
 }
 
@@ -122,16 +121,13 @@ void *fc_queue_pop_ex(struct fc_queue *queue, const bool blocked)
 
     PTHREAD_MUTEX_LOCK(&queue->lcp.lock);
     do {
-        data = queue->head;
-        if (data == NULL) {
-            if (!blocked) {
-                break;
+        if (queue->head == NULL) {
+            if (blocked) {
+                queue_cond_wait(queue);
             }
-
-            queue_cond_wait(queue);
-            data = queue->head;
         }
 
+        data = queue->head;
         if (data != NULL) {
             queue->head = FC_QUEUE_NEXT_PTR(queue, data);
             if (queue->head == NULL) {
@@ -150,16 +146,13 @@ void *fc_queue_pop_all_ex(struct fc_queue *queue, const bool blocked)
 
     PTHREAD_MUTEX_LOCK(&queue->lcp.lock);
     do {
-        data = queue->head;
-        if (data == NULL) {
-            if (!blocked) {
-                break;
+        if (queue->head == NULL) {
+            if (blocked) {
+                queue_cond_wait(queue);
             }
-
-            queue_cond_wait(queue);
-            data = queue->head;
         }
 
+        data = queue->head;
         if (data != NULL) {
             queue->head = queue->tail = NULL;
         }

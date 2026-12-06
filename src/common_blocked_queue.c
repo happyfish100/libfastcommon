@@ -146,7 +146,7 @@ void common_blocked_queue_push_chain_ex(struct common_blocked_queue *queue,
         return;
     }
 
-    pthread_mutex_lock(&(queue->lc_pair.lock));
+    PTHREAD_MUTEX_LOCK(&(queue->lc_pair.lock));
     if (queue->head == NULL)
     {
         queue->head = chain->head;
@@ -158,7 +158,7 @@ void common_blocked_queue_push_chain_ex(struct common_blocked_queue *queue,
     queue->tail = chain->tail;
 
     calculate_notify_count(queue, chain, notify_count);
-    pthread_mutex_unlock(&(queue->lc_pair.lock));
+    PTHREAD_MUTEX_UNLOCK(&(queue->lc_pair.lock));
 }
 
 void common_blocked_queue_return_nodes(struct common_blocked_queue *queue,
@@ -188,12 +188,12 @@ void common_blocked_queue_return_nodes(struct common_blocked_queue *queue,
         queue->tail = last;
     }
 
-    waiting_count = queue->waiting_counter - queue->notify_counter;
-    if (waiting_count > 0) {
+    if (queue->waiting_counter <= queue->notify_counter) {
+        notify_count = 0;
+    } else {
+        waiting_count = queue->waiting_counter - queue->notify_counter;
         notify_count = FC_MIN(waiting_count, count);
         queue->notify_counter += notify_count;
-    } else {
-        notify_count = 0;
     }
     PTHREAD_MUTEX_UNLOCK(&(queue->lc_pair.lock));
 
@@ -371,11 +371,11 @@ void common_blocked_queue_free_all_nodes(struct common_blocked_queue *queue,
 {
     struct common_blocked_node *deleted;
 
-    pthread_mutex_lock(&(queue->lc_pair.lock));
+    PTHREAD_MUTEX_LOCK(&(queue->lc_pair.lock));
     while (node != NULL) {
         deleted = node;
         node = node->next;
         fast_mblock_free_object(&queue->mblock, deleted);
     }
-    pthread_mutex_unlock(&(queue->lc_pair.lock));
+    PTHREAD_MUTEX_UNLOCK(&(queue->lc_pair.lock));
 }
