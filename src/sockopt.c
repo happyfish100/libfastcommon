@@ -2248,7 +2248,7 @@ int tcpsetnodelay(int fd, const int timeout)
 }
 
 #if defined(OS_LINUX) || defined(OS_FREEBSD)
-int getlocaladdrs(char ip_addrs[][IP_ADDRESS_SIZE], \
+int getlocaladdrs(char ip_addrs[][IP_ADDRESS_SIZE],
 	const int max_count, int *count)
 {
     int result;
@@ -2276,9 +2276,9 @@ int getlocaladdrs(char ip_addrs[][IP_ADDRESS_SIZE], \
 
 		if (max_count <= *count)
 		{
-			logError("file: "__FILE__", line: %d, "\
-					"max_count: %d < iterface count: %d", \
-					__LINE__, max_count, *count);
+			logError("file: "__FILE__", line: %d, "
+					"max_count: %d < current iterface count: %d",
+					__LINE__, max_count, *count + 1);
 			freeifaddrs(ifc1);
 			return ENOSPC;
 		}
@@ -2320,7 +2320,7 @@ int getlocaladdrs(char ip_addrs[][IP_ADDRESS_SIZE], \
 
 #else
 
-int getlocaladdrs(char ip_addrs[][IP_ADDRESS_SIZE], \
+int getlocaladdrs(char ip_addrs[][IP_ADDRESS_SIZE],
 	const int max_count, int *count)
 {
 	int sock;
@@ -2399,7 +2399,7 @@ int getlocaladdrs(char ip_addrs[][IP_ADDRESS_SIZE], \
 
 #endif
 
-int gethostaddrs(char **if_alias_prefixes, const int prefix_count, \
+int gethostaddrs(char **if_alias_prefixes, const int prefix_count,
 	char ip_addrs[][IP_ADDRESS_SIZE], const int max_count, int *count)
 {
 	struct hostent *ent;

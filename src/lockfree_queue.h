@@ -27,13 +27,22 @@ typedef enum {
     FC_LOCKFREE_QUEUE_TYPE_1v1      //single producer and single consumer
 } FCLockFreeQueueType;
 
+#if defined(__x86_64__) || defined(__i386__)
+    #include <immintrin.h>
+    #define FC_YIELD() _mm_pause()
+#elif defined(__aarch64__) || defined(__ARM_ARCH_8A__) || defined(__arm__)
+    #define FC_YIELD() asm volatile("yield" ::: "memory")
+#else
+    #include <pthread.h>
+    #define FC_YIELD() pthread_yield()
+#endif
+
 typedef struct fc_lockfree_queue
 {
+    volatile int consumer_locked;
+    volatile int producer_locked;
     volatile uint64_t head;
-    char padding1[FC_CACHE_LINE_SIZE - sizeof(uint64_t)];
-
     volatile uint64_t tail;
-    char padding2[FC_CACHE_LINE_SIZE - sizeof(uint64_t)];
 
     struct {
         void **elements;

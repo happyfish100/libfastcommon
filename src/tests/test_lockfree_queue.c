@@ -52,9 +52,11 @@ static volatile int running_threads = 0;
 void *producer_thread_run(void *arg)
 {
     int64_t count;
+    long thread_index;
     MyRecord *record;
 
-    printf("producer thread %ld started\n", (long)arg);
+    thread_index = (long)arg;
+    printf("producer thread %ld started\n", thread_index);
 
     count = 0;
     while (g_continue_flag && count < producer_loop_count) {
@@ -68,7 +70,7 @@ void *producer_thread_run(void *arg)
                 break;
             }
         } else {
-            record = (MyRecord *)(long)(count + 1);
+            record = (MyRecord *)(long)((thread_index << 32) | (count + 1));
         }
 #endif
         if (use_lock) {
@@ -169,13 +171,13 @@ static int start_threads()
     consumer_loop_count = producer_loop_count * producer_threads / consumer_threads;
 
     for (i=0; i<producer_threads; i++) {
-        if ((result=pthread_create(&tid, NULL, producer_thread_run, (void *)((long)i))) != 0) {
+        if ((result=pthread_create(&tid, NULL, producer_thread_run, (void *)((long)(i + 1)))) != 0) {
             return result;
         }
     }
 
     for (i=0; i<consumer_threads; i++) {
-        if ((result=pthread_create(&tid, NULL, consumer_thread_run, (void *)((long)i))) != 0) {
+        if ((result=pthread_create(&tid, NULL, consumer_thread_run, (void *)((long)(i + 1)))) != 0) {
             return result;
         }
     }

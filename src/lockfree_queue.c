@@ -14,26 +14,28 @@
  */
 
 #include "fc_memory.h"
+#include "fc_atomic.h"
 #include "shared_func.h"
 #include "lockfree_queue.h"
 
 int fc_lockfree_queue_init_ex(FCLockFreeQueue *queue,
         const FCLockFreeQueueType type, const uint32_t ring_size)
 {
-    size_t bytes; 
+    size_t bytes;
 
-    queue->ring.capacity = 1;
+    queue->ring.capacity = 256;
     while (queue->ring.capacity < ring_size) {
         queue->ring.capacity *= 2;
     }
-    bytes = sizeof(void *) * ring_size;
-    queue->ring.elements = fc_malloc(bytes);
+    bytes = sizeof(void *) * queue->ring.capacity;
+    queue->ring.elements = (void **)fc_malloc(bytes);
     if (queue->ring.elements == NULL) {
         return ENOMEM;
     }
     memset(queue->ring.elements, 0, bytes);
     queue->type = type;
     queue->head = queue->tail = 0;
+    queue->producer_locked = queue->consumer_locked = 0;
     queue->ring.mask = queue->ring.capacity - 1;
 
     queue->single_producer = (type == FC_LOCKFREE_QUEUE_TYPE_1vN ||
@@ -44,52 +46,99 @@ int fc_lockfree_queue_init_ex(FCLockFreeQueue *queue,
     return 0;
 }
 
+static inline void lockfree_yield(int64_t *count)
+{
+    ++(*count);
+    if (*count <= 10) {
+        //busy wait
+    } else if (*count <= 100) {
+        sched_yield();
+    } else if (*count <= 200) {
+        fc_sleep_us(1);
+    } else if (*count <= 500) {
+        fc_sleep_us(10);
+    } else {
+        fc_sleep_us(100);
+    }
+}
+
 void fc_lockfree_queue_push(FCLockFreeQueue *queue, void *data)
 {
+    uint64_t head;
+    uint64_t tail;
     uint32_t index;
+    int64_t count;
 
-    if (queue->single_producer) {
-        index = (queue->tail & queue->ring.mask);
-    } else {
-        index = (__sync_fetch_and_add(&queue->tail, 1) & queue->ring.mask);
+    if (!queue->single_producer) {
+        count = 0;
+        while (!__sync_bool_compare_and_swap(&queue->producer_locked, 0, 1)) {
+            lockfree_yield(&count);
+        }
     }
 
-    do {
-        if (queue->ring.elements[index] == NULL) {
-            queue->ring.elements[index] = data;
-            if (queue->single_producer) {
-                queue->tail++;
-            }
-            return;
-        }
+    while (1) {
+        tail = __sync_fetch_and_add(&queue->tail, 1);
+        index = (tail & queue->ring.mask);
 
-        fc_sleep_us(10);
-    } while (1);
+        count = 0;
+        while (1) {
+            head = FC_ATOMIC_GET(queue->head);
+            if (tail - head < queue->ring.capacity) {
+                if (FC_ATOMIC_GET(queue->ring.elements[index]) == NULL) {
+                    if (__sync_bool_compare_and_swap(&queue->ring.
+                                elements[index], NULL, data))
+                    {
+                        if (!queue->single_producer) {
+                            __sync_bool_compare_and_swap(&queue->producer_locked, 1, 0);
+                        }
+                        return;
+                    } else {  //occupied by other thread, try again
+                        break;
+                    }
+                }
+            }
+
+            lockfree_yield(&count);
+        }
+    }
 }
 
 void *fc_lockfree_queue_pop(FCLockFreeQueue *queue)
 {
     uint32_t index;
+    int64_t head;
+    int64_t count;
     void *data;
 
-    if (queue->single_consumer) {
-        index = (queue->head & queue->ring.mask);
-    } else {
-        index = (__sync_fetch_and_add(&queue->head, 1) & queue->ring.mask);
+    if (!queue->single_consumer) {
+        count = 0;
+        while (!__sync_bool_compare_and_swap(&queue->consumer_locked, 0, 1)) {
+            lockfree_yield(&count);
+        }
     }
 
-    do {
-        if (queue->ring.elements[index] != NULL) {
-            data = queue->ring.elements[index];
-            queue->ring.elements[index] = NULL;
-            if (queue->single_consumer) {
-                queue->head++;
+    head = FC_ATOMIC_GET(queue->head);
+    index = (head & queue->ring.mask);
+    count = 0;
+    while (1) {
+        if ((data=FC_ATOMIC_GET(queue->ring.elements[index])) != NULL) {
+            if (__sync_bool_compare_and_swap(&queue->ring.
+                        elements[index], data, NULL))
+            {
+                __sync_fetch_and_add(&queue->head, 1);
+            } else {  //consumed by other thread
+                data = NULL;
             }
-            return data;
+
+            break;
         }
 
-        fc_sleep_us(10);
-    } while (1);
+        lockfree_yield(&count);
+    }
 
-    return NULL;
+    if (!queue->single_consumer) {
+        __sync_bool_compare_and_swap(&queue->consumer_locked, 1, 0);
+    }
+
+    return data;
 }
