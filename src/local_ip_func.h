@@ -25,7 +25,6 @@
 #include "common_define.h"
 
 #define FAST_IF_ALIAS_PREFIX_MAX_SIZE 32
-#define FAST_MAX_LOCAL_IP_ADDRS	  32
 
 #define LOCAL_LOOPBACK_IPv4  "127.0.0.1"
 #define LOCAL_LOOPBACK_IPv6  "::1"
@@ -34,9 +33,13 @@
 extern "C" {
 #endif
 
-extern int g_local_host_ip_count;
-extern char g_local_host_ip_addrs[FAST_MAX_LOCAL_IP_ADDRS *
-				IP_ADDRESS_SIZE];
+typedef struct {
+    int count;
+    int capacity;
+    char **ip_addrs;
+} FCLocalIpAddressArray;
+
+extern FCLocalIpAddressArray g_local_host_array;
 extern char g_if_alias_prefix[FAST_IF_ALIAS_PREFIX_MAX_SIZE];
 
 void load_local_host_ip_addrs();

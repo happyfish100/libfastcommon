@@ -21,22 +21,17 @@
 #include "shared_func.h"
 #include "local_ip_func.h"
 
-int g_local_host_ip_count = 0;
-char g_local_host_ip_addrs[FAST_MAX_LOCAL_IP_ADDRS * \
-				IP_ADDRESS_SIZE];
+FCLocalIpAddressArray g_local_host_array = {0, 0, NULL};
 char g_if_alias_prefix[FAST_IF_ALIAS_PREFIX_MAX_SIZE] = {0};
 
 bool is_local_host_ip(const char *client_ip)
 {
-	char *p;
-	char *pEnd;
+	char **p;
+	char **end;
 
-	pEnd = g_local_host_ip_addrs +
-		IP_ADDRESS_SIZE * g_local_host_ip_count;
-	for (p=g_local_host_ip_addrs; p<pEnd; p+=IP_ADDRESS_SIZE)
-	{
-		if (strcmp(client_ip, p) == 0)
-		{
+	end = g_local_host_array.ip_addrs + g_local_host_array.count;
+	for (p=g_local_host_array.ip_addrs; p<end; p++) {
+		if (strcmp(client_ip, *p) == 0) {
 			return true;
 		}
 	}
@@ -46,41 +41,62 @@ bool is_local_host_ip(const char *client_ip)
 
 int insert_into_local_host_ip(const char *client_ip)
 {
-	if (is_local_host_ip(client_ip))
-	{
+    char **new_ip_addrs;
+    int new_capacity;
+    int bytes;
+
+	if (is_local_host_ip(client_ip)) {
 		return 0;
 	}
 
-	if (g_local_host_ip_count >= FAST_MAX_LOCAL_IP_ADDRS)
-	{
-		return -1;
-	}
+	if (g_local_host_array.count >= g_local_host_array.capacity) {
+        if (g_local_host_array.capacity == 0) {
+            new_capacity = 32;
+        } else {
+            new_capacity = g_local_host_array.capacity * 2;
+        }
 
-	strcpy(g_local_host_ip_addrs + IP_ADDRESS_SIZE *
-            g_local_host_ip_count, client_ip);
-	g_local_host_ip_count++;
+        bytes = sizeof(char *) * new_capacity;
+        if ((new_ip_addrs=fc_malloc(bytes)) == NULL) {
+            return -1;
+        }
+        memset(new_ip_addrs, 0, bytes);
+        if (g_local_host_array.count > 0) {
+            memcpy(new_ip_addrs, g_local_host_array.ip_addrs,
+                    sizeof(char *) * g_local_host_array.count);
+        }
+
+        free(g_local_host_array.ip_addrs);
+        g_local_host_array.ip_addrs = new_ip_addrs;
+        g_local_host_array.capacity = new_capacity;
+    }
+
+    if ((g_local_host_array.ip_addrs[g_local_host_array.count]=
+                fc_strdup(client_ip)) == NULL)
+    {
+        return -1;
+    }
+
+	g_local_host_array.count++;
 	return 1;
 }
 
 const char *local_host_ip_addrs_to_string(char *buff, const int size)
 {
-	char *p;
-	char *pEnd;
+	char **p;
+	char **end;
 	int len;
 
 	len = snprintf(buff, size, "local_host_ip_count: %d,",
-            g_local_host_ip_count);
-    if (len >= size)
-    {
+            g_local_host_array.count);
+    if (len >= size) {
         return buff;
     }
 
-	pEnd = g_local_host_ip_addrs + IP_ADDRESS_SIZE * g_local_host_ip_count;
-	for (p=g_local_host_ip_addrs; p<pEnd; p+=IP_ADDRESS_SIZE)
-    {
-        len += snprintf(buff + len, size - len, "  %s", p);
-        if (len >= size)
-        {
+	end = g_local_host_array.ip_addrs + g_local_host_array.count;
+	for (p=g_local_host_array.ip_addrs; p<end; p++) {
+        len += snprintf(buff + len, size - len, "  %s", *p);
+        if (len >= size) {
             break;
         }
     }
@@ -96,6 +112,7 @@ void log_local_host_ip_addrs()
 
 void load_local_host_ip_addrs()
 {
+#define FAST_MAX_LOCAL_IP_ADDRS	  128
 #define STORAGE_MAX_ALIAS_PREFIX_COUNT   4
 	char ip_addresses[FAST_MAX_LOCAL_IP_ADDRS][IP_ADDRESS_SIZE];
 	int count;
@@ -106,28 +123,23 @@ void load_local_host_ip_addrs()
 	insert_into_local_host_ip(LOCAL_LOOPBACK_IPv4);
 
 	memset(if_alias_prefixes, 0, sizeof(if_alias_prefixes));
-	if (*g_if_alias_prefix == '\0')
-	{
+	if (*g_if_alias_prefix == '\0') {
 		alias_count = 0;
-	}
-	else
-	{
-		alias_count = splitEx(g_if_alias_prefix, ',', \
+	} else {
+		alias_count = splitEx(g_if_alias_prefix, ',',
 			if_alias_prefixes, STORAGE_MAX_ALIAS_PREFIX_COUNT);
-		for (k=0; k<alias_count; k++)
-		{
+		for (k=0; k<alias_count; k++) {
 			fc_trim(if_alias_prefixes[k]);
 		}
 	}
 
-	if (gethostaddrs(if_alias_prefixes, alias_count, ip_addresses, \
+	if (gethostaddrs(if_alias_prefixes, alias_count, ip_addresses,
 			FAST_MAX_LOCAL_IP_ADDRS, &count) != 0)
 	{
 		return;
 	}
 
-	for (k=0; k<count; k++)
-	{
+	for (k=0; k<count; k++) {
 		insert_into_local_host_ip(ip_addresses[k]);
 	}
 
@@ -137,45 +149,35 @@ void load_local_host_ip_addrs()
 
 void print_local_host_ip_addrs()
 {
-	char *p;
-	char *pEnd;
+	char **p;
+	char **end;
 
-	printf("local_host_ip_count=%d\n", g_local_host_ip_count);
-	pEnd = g_local_host_ip_addrs + \
-		IP_ADDRESS_SIZE * g_local_host_ip_count;
-	for (p=g_local_host_ip_addrs; p<pEnd; p+=IP_ADDRESS_SIZE)
-	{
-		printf("%d. %s\n", (int)((p-g_local_host_ip_addrs)/ \
-				IP_ADDRESS_SIZE)+1, p);
-	}
+	printf("local_host_ip_count=%d\n", g_local_host_array.count);
+	end = g_local_host_array.ip_addrs + g_local_host_array.count;
+	for (p=g_local_host_array.ip_addrs; p<end; p++) {
+        printf("%d. %s\n", (int)(p - g_local_host_array.ip_addrs) + 1, *p);
+    }
 
 	printf("\n");
 }
 
 const char *get_next_local_ip(const char *previous_ip)
 {
-    char *p;
-	char *pEnd;
+    char **p;
+	char **end;
     bool found;
 
-    if (g_local_host_ip_count == 0)
-    {
+    if (g_local_host_array.count == 0) {
         load_local_host_ip_addrs();
     }
 
     found = (previous_ip == NULL);
-	pEnd = g_local_host_ip_addrs + \
-		IP_ADDRESS_SIZE * g_local_host_ip_count;
-	for (p=g_local_host_ip_addrs; p<pEnd; p+=IP_ADDRESS_SIZE)
-    {
-        if (!is_loopback_ip(p))
-        {
-            if (found)
-            {
-                return p;
-            }
-            else if (strcmp(p, previous_ip) == 0)
-            {
+	end = g_local_host_array.ip_addrs + g_local_host_array.count;
+	for (p=g_local_host_array.ip_addrs; p<end; p++) {
+        if (!is_loopback_ip(*p)) {
+            if (found) {
+                return *p;
+            } else if (strcmp(*p, previous_ip) == 0) {
                 found = true;
             }
         }
@@ -188,12 +190,9 @@ const char *get_first_local_ip()
 {
     const char *first_ip;
     first_ip = get_next_local_ip(NULL);
-    if (first_ip != NULL)
-    {
+    if (first_ip != NULL) {
         return first_ip;
-    }
-    else
-    {
+    } else {
         /* 注意，当系统存在IPv6回环地址时，为了简化系统的改动，
            会将IPv6回环地址修改成IPv4回环地址返回
            */
@@ -209,12 +208,10 @@ const char *get_first_local_private_ip()
     do
     {
         ip = get_next_local_ip(ip);
-        if (ip == NULL)
-        {
+        if (ip == NULL) {
             return NULL;
         }
-        if (is_private_ip(ip))
-        {
+        if (is_private_ip(ip)) {
             return ip;
         }
     } while (1);

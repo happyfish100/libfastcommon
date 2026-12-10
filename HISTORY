@@ -1,9 +1,10 @@
 
-Version 1.90  2026-12-09
+Version 1.90  2026-12-10
  * fc_queue.[hc] and common_blocked_queue.[hc]: support multi consumer
    threads gracefully
  * fast_mblock.[hc]: support multi waiting allocate threads gracefully
  * add files: lockfree_queue.[hc] and tests/test_lockfree_queue.c
+ * local_ip_func.[hc]: support 128 local ip addresses (old max is 32)
 
 Version 1.89  2026-11-10
  * process_ctrl.[hc] add function process_reload
