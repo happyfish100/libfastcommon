@@ -21,6 +21,8 @@
 #include "shared_func.h"
 #include "local_ip_func.h"
 
+#define FAST_MAX_LOCAL_IP_ADDRS	  128
+
 FCLocalIpAddressArray g_local_host_array = {0, 0, NULL};
 char g_if_alias_prefix[FAST_IF_ALIAS_PREFIX_MAX_SIZE] = {0};
 
@@ -54,6 +56,9 @@ int insert_into_local_host_ip(const char *client_ip)
             new_capacity = 32;
         } else {
             new_capacity = g_local_host_array.capacity * 2;
+            if (new_capacity > FAST_MAX_LOCAL_IP_ADDRS) {
+                return -1;
+            }
         }
 
         bytes = sizeof(char *) * new_capacity;
@@ -112,7 +117,6 @@ void log_local_host_ip_addrs()
 
 void load_local_host_ip_addrs()
 {
-#define FAST_MAX_LOCAL_IP_ADDRS	  128
 #define STORAGE_MAX_ALIAS_PREFIX_COUNT   4
 	char ip_addresses[FAST_MAX_LOCAL_IP_ADDRS][IP_ADDRESS_SIZE];
 	int count;
